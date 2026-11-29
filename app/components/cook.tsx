@@ -130,32 +130,124 @@ function Temperature({ step }: { step: CookStep }) {
   );
 }
 
+function playStepChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch {}
+}
+
 export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; recipeTitle: string }) {
   const [index, setIndex] = useState(0);
   const [tab, setTab] = useState<Tab>('guide');
   const [done, setDone] = useState<Set<number>>(new Set());
+  const [isAutoPlay, setIsAutoPlay] = useState(true);
+  const [autoSpeed, setAutoSpeed] = useState(8000);
+  const [autoProgress, setAutoProgress] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+
   const railRef = useRef<HTMLDivElement>(null);
+  const animFrameRef = useRef<number | null>(null);
+  const startTimeRef = useRef<number | null>(null);
+  const progressRef = useRef(0);
+  const indexRef = useRef(index);
+  const autoSpeedRef = useRef(autoSpeed);
+  const isAutoPlayRef = useRef(isAutoPlay);
 
   const steps = lesson.steps;
   const step = steps[index];
   const finished = done.size === steps.length;
 
+  indexRef.current = index;
+  autoSpeedRef.current = autoSpeed;
+  isAutoPlayRef.current = isAutoPlay;
+
   const goTo = useCallback(
     (next: number) => {
       setIndex(Math.max(0, Math.min(steps.length - 1, next)));
       setTab('guide');
+      setAutoProgress(0);
+      progressRef.current = 0;
+      startTimeRef.current = null;
     },
     [steps.length]
   );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement as HTMLElement)?.tagName)
+      ) {
+        return;
+      }
       if (event.key === 'ArrowRight') goTo(index + 1);
       if (event.key === 'ArrowLeft') goTo(index - 1);
+      if (event.key === ' ') {
+        event.preventDefault();
+        setIsAutoPlay((prev) => !prev);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [goTo, index]);
+
+  useEffect(() => {
+    if (!isAutoPlay) {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      return;
+    }
+
+    const tick = (timestamp: number) => {
+      if (!startTimeRef.current) {
+        startTimeRef.current = timestamp - progressRef.current * autoSpeedRef.current;
+      }
+      const elapsed = timestamp - startTimeRef.current;
+      const currentPct = Math.min(elapsed / autoSpeedRef.current, 1);
+      progressRef.current = currentPct;
+      setAutoProgress(currentPct);
+
+      if (currentPct >= 1) {
+        progressRef.current = 0;
+        startTimeRef.current = null;
+        setDone((prev) => new Set(prev).add(indexRef.current));
+        if (soundEnabled) playStepChime();
+
+        if (indexRef.current < steps.length - 1) {
+          const nextIdx = indexRef.current + 1;
+          setIndex(nextIdx);
+          setTab('guide');
+          setAutoProgress(0);
+          startTimeRef.current = performance.now();
+          animFrameRef.current = requestAnimationFrame(tick);
+        } else {
+          setIsAutoPlay(false);
+        }
+        return;
+      }
+
+      animFrameRef.current = requestAnimationFrame(tick);
+    };
+
+    animFrameRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    };
+  }, [isAutoPlay, steps.length, soundEnabled]);
 
   useEffect(() => {
     railRef.current
@@ -173,6 +265,7 @@ export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; reci
   };
 
   const progress = Math.round((done.size / steps.length) * 100);
+  const remainingAutoSeconds = Math.ceil((1 - autoProgress) * (autoSpeed / 1000));
 
   return (
     <Shell page="cook" active="/recipes">
@@ -222,8 +315,8 @@ export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; reci
           <div>
             <CookScene lesson={lesson} steps={steps} index={index} />
             <p className="mt-2 px-1 text-[12px] text-[#8b8578]">
-              GIF minh họa công đoạn (cắt từ video Pexels) · mỗi nguyên liệu có icon riêng · dùng
-              ← → để chuyển bước
+              Ảnh chụp thực tế khớp từng bước · bấm nút trên ảnh để chuyển đổi với clip thao tác mẫu
+              · dùng ← → để chuyển bước
             </p>
           </div>
 
@@ -286,6 +379,79 @@ export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; reci
 
             <Temperature step={step} />
             {step.timerSeconds ? <Timer seconds={step.timerSeconds} stepKey={index} /> : null}
+
+            {/* Chế độ Auto Play rảnh tay */}
+            <div className="mt-4 rounded-xl border border-[#e2d9c2] bg-white p-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAutoPlay((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-bold text-white shadow-xs transition active:scale-95 cursor-pointer ${
+                    isAutoPlay
+                      ? 'bg-[#d97706] hover:bg-[#b45309]'
+                      : 'bg-[#5d874f] hover:bg-[#6e8f62]'
+                  }`}
+                >
+                  <span>{isAutoPlay ? '⏸ Tạm dừng' : '▶ Tự động chuyển (Auto Play)'}</span>
+                </button>
+
+                <div className="flex items-center gap-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((prev) => !prev)}
+                    title="Bật/Tắt âm báo khi chuyển bước"
+                    className={`inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition cursor-pointer ${
+                      soundEnabled
+                        ? 'border-[#cfe0c8] bg-[#f0f6ee] text-[#3b5e41]'
+                        : 'border-[#e0ddd5] bg-white text-[#777]'
+                    }`}
+                  >
+                    <span>{soundEnabled ? '🔔' : '🔕'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    <label htmlFor="cook-speed" className="text-[11px] text-[#8b8578]">
+                      Mỗi bước:
+                    </label>
+                    <select
+                      id="cook-speed"
+                      value={autoSpeed}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setAutoSpeed(val);
+                        autoSpeedRef.current = val;
+                        if (startTimeRef.current) {
+                          startTimeRef.current = performance.now() - progressRef.current * val;
+                        }
+                      }}
+                      className="rounded border border-[#e2d9c2] bg-[#faf8ef] px-1 py-0.5 text-[11px] font-semibold text-[#3b4238] cursor-pointer"
+                    >
+                      <option value={5000}>5 giây</option>
+                      <option value={8000}>8 giây</option>
+                      <option value={12000}>12 giây</option>
+                      <option value={20000}>20 giây</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {isAutoPlay && (
+                <div className="mt-2.5 border-t border-[#f0ede6] pt-2">
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-[#7a8176]">
+                    <span>Đang tự động chuyển sang bước tiếp theo...</span>
+                    <span className="font-bold text-[#5d874f] tabular-nums">
+                      còn {remainingAutoSeconds}s
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ede9e1]">
+                    <div
+                      className="h-full rounded-full bg-[#5d874f] transition-[width] duration-75 ease-linear"
+                      style={{ width: `${autoProgress * 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="mt-4 flex gap-2">
               <button

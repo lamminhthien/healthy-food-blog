@@ -324,7 +324,7 @@ const lessons: CookLesson[] = [
   },
   {
     slug: 'salad-uc-ga-bo',
-    protein: 'veg',
+    protein: 'chicken',
     equipment: 'Chảo · Thớt · Bát trộn lớn',
     totalMinutes: 30,
     steps: [
