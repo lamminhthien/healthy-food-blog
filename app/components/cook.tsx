@@ -178,14 +178,33 @@ export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; reci
 
   const goTo = useCallback(
     (next: number) => {
-      setIndex(Math.max(0, Math.min(steps.length - 1, next)));
+      const nextIdx = Math.max(0, Math.min(steps.length - 1, next));
+      setIndex(nextIdx);
       setTab('guide');
       setAutoProgress(0);
       progressRef.current = 0;
       startTimeRef.current = null;
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('step', String(nextIdx + 1));
+        window.history.replaceState(null, '', url.toString());
+      }
     },
     [steps.length]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const stepParam = params.get('step');
+    if (stepParam) {
+      const stepNum = parseInt(stepParam, 10);
+      if (!isNaN(stepNum) && stepNum >= 1 && stepNum <= steps.length) {
+        setIndex(stepNum - 1);
+        setIsAutoPlay(false);
+      }
+    }
+  }, [steps.length]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -232,6 +251,11 @@ export function CookModePage({ lesson, recipeTitle }: { lesson: CookLesson; reci
           setTab('guide');
           setAutoProgress(0);
           startTimeRef.current = performance.now();
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.set('step', String(nextIdx + 1));
+            window.history.replaceState(null, '', url.toString());
+          }
           animFrameRef.current = requestAnimationFrame(tick);
         } else {
           setIsAutoPlay(false);
